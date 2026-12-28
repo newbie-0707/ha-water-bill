@@ -1,0 +1,16 @@
+name: HA Core runtime smoke
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test against Home Assistant Core 2026.12
+        run: |
+          docker run --rm --entrypoint python -e PYTHONPATH=/repo -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo ghcr.io/home-assistant/home-assistant:2026.12.0 tools/ha_runtime_smoke.py

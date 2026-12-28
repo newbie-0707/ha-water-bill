@@ -1,7 +1,7 @@
 """Conservative, HA-independent legacy mapping. Do not infer a billing period."""
 import re
 from .const import (CONF_REGION, CONF_SOURCE, CONF_CATEGORY, CONF_DIAMETER,
-                    CONF_BASE_OVERRIDE, CONF_SEWER, CONF_LEVY, CONF_NEEDS_REVIEW)
+                    CONF_BASE_OVERRIDE, CONF_SEWER, CONF_LEVY, CONF_NEEDS_REVIEW, CONF_READING_DAY)
 
 GUMI = "kr_gyeongbuk_gumi"
 DIAMETERS = {"13","20","25","32","40","50","80","100","150","200","250","300","350","400","500","600","800+"}
@@ -29,7 +29,14 @@ def migrate_legacy(data: dict, options: dict) -> dict:
         if diameter not in DIAMETERS:
             raise ValueError("Unknown legacy meter diameter")
         base = -1
+    try:
+        reading_day = int(old.get("reading_day", 1))
+        if not 1 <= reading_day <= 31:
+            reading_day = 1
+    except (ValueError, TypeError):
+        reading_day = 1
     return {
+        CONF_READING_DAY: reading_day,
         CONF_REGION:GUMI, CONF_SOURCE:source, CONF_CATEGORY:category,
         CONF_DIAMETER:diameter, CONF_BASE_OVERRIDE:base, CONF_SEWER:True,
         CONF_LEVY:-1, CONF_NEEDS_REVIEW:True,
