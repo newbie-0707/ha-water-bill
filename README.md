@@ -137,8 +137,7 @@ python tools/parse_tariff.py kr_gyeongbuk_gumi tests/gumi_tables.html --levy-htm
 
 공식 원본 HTML 파싱과 내장 JSON 일치 확인, 계산·경계값·장애/변경 데이터 거절
 37개 회귀 테스트 통과. Python 3.12 환경에서 검증했다.
-Home Assistant 런타임은 이 검증 환경에 없었으므로 UI 설정 흐름, 실제 엔티티 생성,
-재시작·캐시 복원은 아직 실기기/테스트 HA에서 검증하지 않았다.
+Home Assistant Core 2026.12.0 공식 컨테이너에서 UI 입력 스키마, 누적 계량기 추적, 금액 센서의 값, 저장 및 재로딩을 스모크 테스트했다. 전체 HA UI 설치 및 실제 기기 검증은 아직 진행 전이다.
 
 권장 검증: 테스트 HA에서 검침 센서 6.5m³ → 소계 7,305원 및 부담금 포함 합계 8,410원(가정용·13mm·하수도 포함),
 센서 unavailable → 요금 unavailable, 검침 리셋 → 사용료 0 및 기본료 유지,

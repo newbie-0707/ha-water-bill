@@ -1,6 +1,10 @@
 {
   "domain": "water_bill",
   "name": "한국 수도요금 계산기",
+  "categories": [
+    "water",
+    "helpers.calculate_value"
+  ],
   "codeowners": [
     "@newbie-0707"
   ],
@@ -10,9 +14,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/newbie-0707/ha-water-bill/issues",
   "requirements": [],
-  "version": "2.0.0b2",
-  "categories": [
-    "water",
-    "helpers.calculate_value"
-  ]
+  "version": "2.0.0b2"
 }

@@ -1,0 +1,66 @@
+name: Publish Water Bill 2.0.0b2 test release (one time)
+on:
+  push:
+    branches: [marketplace-v2-preview]
+    paths: ['.github/workflows/publish-water-bill-2.0.0b2.yml']
+permissions:
+  contents: read
+concurrency:
+  group: water-bill-2.0.0b2-release
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.repository == 'newbie-0707/ha-water-bill' && github.event.created == false && github.event.before == '1c3d1a9ea99efa563251e9a7d97aad503ee0507e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -v && python -m compileall -q custom_components tests
+      - uses: home-assistant/actions/hassfest@master
+  publish:
+    needs: validate
+    if: github.repository == 'newbie-0707/ha-water-bill' && github.event.created == false && github.event.before == '1c3d1a9ea99efa563251e9a7d97aad503ee0507e'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish validated reading-day update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: newbie-0707/ha-water-bill
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=2.0.0b2
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; no mutation."
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag already exists; stopping."
+            exit 1
+          fi
+          latest="$(gh release view --json tagName --jq .tagName)"
+          if [ "$latest" != "2.0.0b1" ]; then
+            echo "Latest release changed; stopping."
+            exit 1
+          fi
+          cat > /tmp/water-bill-release-notes.md <<'EOF'
+          ## 검침일 직접 지정 (2.0.0b2 테스트 배포)
+          - 기존 월간 센서의 자동 초기화 방식 유지.
+          - 누적 수도 계량기와 매월 검침일 1~31일 직접 지정 지원. 짧은 달은 말일 보정.
+          - HA 현지 시간 기준 월간 사용량 저장/복원, 검침 기간 사용량 센서 추가.
+          - 현재 기간의 초기 사용량을 알면 입력 가능. 모르면 관측분만 부분 계산하며 최종 예상요금은 표시하지 않음.
+          - HA가 검침일에 중단되거나 계량기 값을 잃으면 임의 배분하지 않음.
+          - 회귀 37개, HA Core 2026.12.0 컨테이너 런타임 스모크 및 hassfest 검증.
+          
+          **테스트 버전**: 실제 시설 HA 설치는 미검증. 백업 후 업데이트하세요. 기존 센서/자동화는 수정하지 않습니다.
+          설정 > Marketplace > 링크에서 추가: https://github.com/newbie-0707/ha-water-bill
+          이전 설치는 통합 구성 요소 설정에서 검침 방식과 센서를 변경할 수 있습니다.
+          EOF
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title '2.0.0b2 - 검침일 직접 지정 테스트' --notes-file /tmp/water-bill-release-notes.md
+          gh release view "$tag" --json tagName,isDraft,isPrerelease,url,targetCommitish
