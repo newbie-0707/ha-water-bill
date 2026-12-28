@@ -1,0 +1,53 @@
+name: Publish Water Bill 2.0.0b1 test release (one time)
+on:
+  push:
+    branches: [marketplace-v2-preview]
+    paths: ['.github/workflows/publish-water-bill-2.0.0b1.yml']
+permissions:
+  contents: write
+concurrency:
+  group: water-bill-2.0.0b1-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'newbie-0707/ha-water-bill' && github.event.created == false && github.event.before == 'f4545eb31797f7914bc82fd646dbc7a1453a65df'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish reviewed code as the Marketplace-installable latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: newbie-0707/ha-water-bill
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=2.0.0b1
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; no mutation."
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag already exists without a verified release; stopping."
+            exit 1
+          fi
+          latest="$(gh release view --json tagName --jq .tagName)"
+          if [ "$latest" != "v1.0.6.2" ]; then
+            echo "Latest release changed; stopping."
+            exit 1
+          fi
+          cat > /tmp/water-bill-release-notes.md <<'EOF'
+          ## 한국 수도요금 계산기 2.0.0b1 (테스트 배포)
+          - 경북 구미시 상수도·하수도·구경별 기본료 및 물이용부담금 계산.
+          - 공식 요율 스크래핑, 마지막 정상 요율 보존, 다른 지자체 확장 구조.
+          - Home Assistant UI 설정, 사용량 센서 연결, 예상 요금 및 구성 항목별 센서.
+          - 기존 water_bill 도메인 유지. v1 설정 마이그레이션 시 사용량 센서 및 검침 방식을 반드시 확인해야 합니다.
+          
+          **테스트 버전입니다.** 계산·스크래핑·마이그레이션 관련 23개 회귀 테스트와 hassfest는 통과했으나 실제 Home Assistant 설치/동작은 아직 검증 전입니다.
+          이전 버전은 그대로 보존합니다. 업그레이드 전에 Home Assistant 백업을 권장합니다.
+          
+          ### Marketplace 링크 설치
+          Home Assistant 2026.12 이상 > 설정 > Marketplace > 링크에서 추가 > https://github.com/newbie-0707/ha-water-bill > 통합 구성 요소(Integration) > 설치.
+          이 릴리스는 사용자 지정 저장소의 링크 추가에 필요한 설치 메타데이터를 제공하기 위해 GitHub 최신 릴리스로 게시됩니다. Marketplace 정식 카탈로그 등록은 하지 않았습니다.
+          EOF
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title '2.0.0b1 - Marketplace 링크 설치 테스트' --notes-file /tmp/water-bill-release-notes.md
+          gh release view "$tag" --json tagName,isDraft,isPrerelease,url,targetCommitish
