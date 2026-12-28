@@ -1,87 +1,142 @@
-import logging
-from homeassistant.core import HomeAssistant
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.components.sensor import SensorEntity
-from .const import DOMAIN
+"""Estimates driven by a billing-period volume sensor, with visible tariff metadata."""
+from decimal import Decimal
+from homeassistant.components.sensor import SensorEntity, SensorDeviceClass
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.core import callback
+from homeassistant.util import dt as dt_util
+from datetime import timedelta
 
-_LOGGER = logging.getLogger(__name__)
+from .const import (DOMAIN, CONF_REGION, CONF_SOURCE, CONF_CATEGORY, CONF_DIAMETER,
+                    CONF_BASE_OVERRIDE, CONF_SEWER, CONF_LEVY, CONF_NEEDS_REVIEW)
+from .model import calculate, usage_m3, D
+from .providers import PROVIDERS
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    """이 함수가 반드시 있어야 AttributeError가 사라집니다."""
-    async_add_entities([WaterBillSensor(entry)], update_before_add=True)
+COSTS = {
+    "water": "상수도 사용요금", "sewer": "하수도 사용요금", "base": "기본요금",
+    "levy": "물이용부담금", "subtotal": "수도요금 소계 (물이용부담금 제외)",
+    "total": "현재 예상 수도요금", "forecast": "검침 종료 예상 수도요금",
+    "previous": "직전 사용량 환산 요금 (현재 요율)",
+}
 
-class WaterBillSensor(SensorEntity):
-    def __init__(self, entry):
-        self._entry = entry
-        self._attr_name = f"Water Bill {entry.data.get('authority', '')}"
-        self._attr_unique_id = f"{entry.entry_id}_total_bill"
-        self._attr_native_value = 0
-        self._attr_native_unit_of_measurement = "KRW"
-        
+async def async_setup_entry(hass, entry, async_add_entities):
+    coordinator = entry.runtime_data
+    settings = {**entry.data, **entry.options}
+    async_add_entities([BillSensor(coordinator, entry.entry_id, settings, key)
+                        for key in (*COSTS, "tariff_status")])
 
-async def async_update(self):
-        """핵심 요금 계산 로직"""
-        state = self.hass.states.get(self._usage_sensor_id)
-        if state is None or state.state in ["unknown", "unavailable"]:
-            return
+class BillSensor(CoordinatorEntity, SensorEntity):
+    _attr_should_poll = False
+    _attr_has_entity_name = True
 
-        try:
-            current_usage = float(state.state)
-        except ValueError:
-            return
-
-        # 1. 사용할 요율 데이터 결정 (스크래핑 데이터 우선)
-        scraped_rates = self._entry.data.get("scraped_rates")
-        if scraped_rates:
-            # 딕셔너리가 중첩되어 있으므로 깊은 복사(copy)를 권장하지만 
-            # 여기서는 원본 수정을 피하기 위해 dict(scraped_rates)를 사용합니다.
-            rates = dict(scraped_rates)
-        else:
-            rates = dict(self._rates)
-
-        # 2. 구경별 요금 처리 (정액제)
-        if self._apply_fixed_rate:
-            user_pipe_size = self._entry.data.get("pipe_size")
-            base_fees = rates.get("base_fees", {})
-            # 스크래핑된 구경 목록에서 요금을 찾아 base_fee로 할당
-            rates['base_fee'] = base_fees.get(user_pipe_size, rates.get('base_fee', 0))
-
-        # 3. 격월 검침 조정 (사용량 구간을 2배로 늘림)
-        if self._billing_cycle == 2:
-            adjusted_tiers = []
-            for tier in rates.get('tiers', []):
-                new_tier = dict(tier)
-                if new_tier['max'] < 999999:
-                    new_tier['max'] *= 2
-                adjusted_tiers.append(new_tier)
-            rates['tiers'] = adjusted_tiers
-
-        # 4. 현재 요금 및 예상 요금 계산
-        current_fee_info = calculate_water_fee(current_usage, rates, self._apply_fixed_rate)
-        
-        progress = get_billing_cycle_progress(self._reading_day)
-        # 0으로 나누기 방지
-        predicted_usage = current_usage / progress if progress > 0 else current_usage
-        predicted_fee_info = calculate_water_fee(predicted_usage, rates, self._apply_fixed_rate)
-
-        # 5. 전월 금액 갱신 (리셋 감지: 진척도가 줄어들었을 때)
-        if progress < self._last_progress:
-            self._last_month_bill = self._state
-        self._last_progress = progress
-
-        # 6. 상태 및 속성 업데이트
-        self._state = current_fee_info['total']
-        self._attrs = {
-            "current_usage": current_usage,
-            "predicted_usage": round(predicted_usage, 2),
-            "predicted_total_fee": predicted_fee_info['total'],
-            "last_month_bill": self._last_month_bill,
-            "water_fee": current_fee_info['water'],
-            "sewerage_fee": current_fee_info['sewer'],
-            "water_fund": current_fee_info['fund'],
-            "base_fee": current_fee_info['base'],
-            "billing_progress": round(progress * 100, 1),
-            "reading_day": self._reading_day,
-            "billing_cycle": f"{self._billing_cycle}개월"
+    def __init__(self, coordinator, entry_id, settings, key):
+        super().__init__(coordinator)
+        self.settings = settings
+        self.key = key
+        self.source = settings[CONF_SOURCE]
+        self._attr_unique_id = f"{entry_id}_{'total_bill' if key == 'total' else key}"
+        self._attr_name = COSTS.get(key, "수도요금표 상태")
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, entry_id)},
+            "name": f"{PROVIDERS[settings[CONF_REGION]].name} 수도요금",
+            "manufacturer": "Water Bill KR",
         }
+        if key in COSTS:
+            self._attr_device_class = SensorDeviceClass.MONETARY
+            self._attr_native_unit_of_measurement = "KRW"
+            # Deliberately no total/total_increasing class: billing cycles reset.
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_state_change_event(
+            self.hass, [self.source], self._source_changed))
+        if self.key == "forecast":
+            self.async_on_remove(async_track_time_interval(
+                self.hass, self._clock_changed, timedelta(hours=1)))
+
+    @callback
+    def _source_changed(self, event):
+        self.async_write_ha_state()
+
+    @callback
+    def _clock_changed(self, now):
+        self.async_write_ha_state()
+
+    def _optional(self, key):
+        value = D(str(self.settings[key]))
+        return None if value == -1 else value
+
+    def _volume(self, state):
+        if state is None:
+            raise ValueError("Source missing")
+        return usage_m3(state.state, state.attributes.get("unit_of_measurement", ""))
+
+    def _levy(self):
+        configured = self._optional(CONF_LEVY)
+        if configured is not None:
+            return configured
+        value = self.coordinator.data.levy_rate
+        return None if value is None else D(value)
+
+    def _charge(self, volume):
+        return calculate(self.coordinator.data, volume,
+                         self.settings[CONF_CATEGORY], self.settings[CONF_DIAMETER],
+                         self._optional(CONF_BASE_OVERRIDE), self.settings[CONF_SEWER],
+                         self._levy())
+
+    @property
+    def native_value(self):
+        if self.key == "tariff_status":
+            return "review_required" if self.settings.get(CONF_NEEDS_REVIEW) else self.coordinator.status
+        if self.settings.get(CONF_NEEDS_REVIEW):
+            return None
+        state = self.hass.states.get(self.source)
+        try:
+            volume = self._volume(state)
+            if self.key == "previous":
+                previous = usage_m3(state.attributes.get("last_period"), state.attributes.get("unit_of_measurement", ""))
+                return self._charge(previous)["total"]
+            if self.key == "forecast":
+                start = dt_util.parse_datetime(str(state.attributes.get("last_reset")))
+                end = dt_util.parse_datetime(str(state.attributes.get("next_reset")))
+                if start is None or end is None or start.tzinfo is None or end.tzinfo is None:
+                    return None
+                now = dt_util.utcnow()
+                elapsed = (now - start).total_seconds()
+                duration = (end - start).total_seconds()
+                if elapsed < 86400 or elapsed >= duration:
+                    return None
+                volume *= D(str(duration)) / D(str(elapsed))
+                return self._charge(volume)["total"]
+            return self._charge(volume)[self.key]
+        except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+            return None
+
+    @property
+    def available(self):
+        return self.coordinator.data is not None and self.native_value is not None
+
+    @property
+    def extra_state_attributes(self):
+        tariff = self.coordinator.data
+        if tariff is None:
+            return {}
+        attrs = {
+            "region": self.settings[CONF_REGION],
+            "source_entity": self.source,
+            "rate_source": tariff.source,
+            "effective_dates": tariff.effective,
+            "rate_status": self.coordinator.status,
+            "last_successful_scrape": self.coordinator.last_success,
+            "estimate_only": True,
+            "configuration_review_required": self.settings.get(CONF_NEEDS_REVIEW, False),
+        }
+        if self.key == "tariff_status":
+            attrs.update({"refresh_error": self.coordinator.error,
+                          "water_tiers": tariff.to_dict()["water"],
+                          "sewer_tiers": tariff.to_dict()["sewer"],
+                          "base_charges": tariff.base,
+                          "levy_rate": None if self._levy() is None else float(self._levy()),
+                          "levy_source": tariff.levy_source,
+                          "levy_status": "user_configured" if self._optional(CONF_LEVY) is not None else ("official_auto" if self._levy() is not None else "unknown")})
+        return attrs

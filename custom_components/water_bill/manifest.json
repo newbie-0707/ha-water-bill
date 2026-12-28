@@ -1,12 +1,14 @@
 {
   "domain": "water_bill",
-  "name": "water Bill",
+  "name": "한국 수도요금 계산기",
+  "codeowners": [
+    "@newbie-0707"
+  ],
   "config_flow": true,
-  "documentation": "https://github.com/newbie-0707/ha-water-bill",
-  "issue_tracker": "https://github.com/newbie-0707/ha-water-bill/issues",
-  "codeowners": ["@newbie-0707"],
-  "requirements": ["aiohttp", "beautifulsoup4", "python-dateutil"],
-  "version": "1.0.6.1",
+  "documentation": "https://github.com/newbie-0707/ha-water-bill#readme",
+  "integration_type": "service",
   "iot_class": "cloud_polling",
-  "core_config_version": "2026.2"
+  "issue_tracker": "https://github.com/newbie-0707/ha-water-bill/issues",
+  "requirements": [],
+  "version": "2.0.0b1"
 }
